@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>极客拼图 MAX - 旗舰增强版</title>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        :root { 
+            --primary: #6366f1; 
+            --accent: #fe2c55; 
+            --bg: #070b14; 
+            --glass: rgba(255, 255, 255, 0.08); 
+            --neon: #25f4ee;
+        }
+        
+        body { 
+            font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; 
+            background: var(--bg); 
+            color: white; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            margin: 0; 
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        
+        /* 侧边面板 */
+        .side-panel { position: fixed; left: 20px; top: 20px; width: 220px; z-index: 100; }
+        .card { 
+            background: var(--glass); 
+            padding: 15px; 
+            border-radius: 12px; 
+            margin-bottom: 12px; 
+            border: 1px solid rgba(255,255,255,0.1); 
+            backdrop-filter: blur(10px); 
+        }
+        .diff-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+        .diff-btn { 
+            background: #1e293b; 
+            color: #94a3b8; 
+            border: none; 
+            padding: 8px 5px; 
+            border-radius: 6px; 
+            cursor: pointer; 
+            font-size: 11px; 
+            transition: 0.3s;
+        }
+        .diff-btn.active { background: var(--accent); color: white; box-shadow: 0 0 15px rgba(254, 44, 85, 0.4); }
+
+        /* 音乐播放器 */
+        .music-player { 
+            position: fixed; top: 20px; right: 20px; 
+            background: var(--glass); padding: 8px 15px; 
+            border-radius: 50px; display: flex; 
+            align-items: center; gap: 10px; 
+            border: 1px solid rgba(255,255,255,0.1); 
+            z-index: 100;
+        }
+        .album-art { 
+            width: 30px; height: 30px; border-radius: 50%; 
+            background: linear-gradient(45deg, var(--accent), var(--neon)); 
+            animation: rotate 5s linear infinite; animation-play-state: paused; 
+        }
+        .playing .album-art { animation-play-state: running; }
+
+        /* 游戏主体 */
+        .game-main { margin-top: 60px; text-align: center; width: 90%; max-width: 800px; }
+        .puzzle-board { 
+            display: grid; 
+            background: #111; 
+            padding: 8px; 
+            border-radius: 12px; 
+            margin: 20px auto; 
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+        .piece { 
+            cursor: pointer; 
+            transition: transform 0.2s, box-shadow 0.2s; 
+            background-size: cover; 
+            border: 1px solid rgba(0,0,0,0.2);
+            box-sizing: border-box;
+        }
+        .piece:hover { filter: brightness(1.2); z-index: 5; }
+        .selected { 
+            outline: 3px solid var(--neon); 
+            outline-offset: -3px; 
+            transform: scale(0.92); 
+            box-shadow: 0 0 20px var(--neon);
+            z-index: 10; 
+        }
+
+        .controls { display: flex; gap: 15px; justify-content: center; margin-top: 20px; }
+        button.primary { 
+            background: linear-gradient(135deg, #fe2c55, #ff6b6b); 
+            color: white; padding: 12px 35px; 
+            border-radius: 30px; border: none; 
+            cursor: pointer; font-weight: bold; 
+            font-size: 16px; transition: 0.3s;
+        }
+        button.primary:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 5px 15px rgba(254, 44, 85, 0.4); }
+        button.primary:disabled { opacity: 0.3; cursor: not-allowed; }
+
+        .rank-item { font-size: 13px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; justify-content: space-between; }
+        
+        @keyframes rotate { from {transform: rotate(0deg)} to {transform: rotate(360deg)} }
+        
+        /* 移动端简单适配 */
+        @media (max-width: 600px) {
+            .side-panel { position: static; width: 90%; margin-bottom: 20px; }
+            .music-player { top: auto; bottom: 20px; right: 20px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="music-player" id="playerUI">
+        <div class="album-art"></div>
+        <div style="font-size: 11px; width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" id="sName">准备挑战音乐</div>
+        <button onclick="togglePlay()" style="background:none; border:none; color:white; cursor:pointer; font-size: 16px;">⏯️</button>
+    </div>
+
+    <div class="game-main">
+        <h2 id="status">极客拼图 MAX</h2>
+        <div class="puzzle-board" id="board" style="opacity: 0;"></div>
+        
+        <div class="controls">
+            <button class="primary" id="startBtn" disabled>开始记忆 (3s)</button>
+            <button class="primary" onclick="loadNewLevel()" style="background:#334155;">切换素材</button>
+        </div>
+    </div>
+
+    <div class="side-panel">
+        <div class="card">
+            <h4 style="margin:0 0 10px 0; color: var(--neon);">难度等级</h4>
+            <div class="diff-grid">
+                <button class="diff-btn active" onclick="changeDiff(3, this)">3x3</button>
+                <button class="diff-btn" onclick="changeDiff(4, this)">4x4</button>
+                <button class="diff-btn" onclick="changeDiff(5, this)">5x5</button>
+                <button class="diff-btn" onclick="changeDiff(6, this)">6x6</button>
+                <button class="diff-btn" onclick="changeDiff(8, this)">8x8</button>
+                <button class="diff-btn" onclick="changeDiff(10, this)" style="color:#fe2c55">10x10</button>
+            </div>
+        </div>
+        <div class="card">
+            <h4 style="margin:0 0 8px 0;">🏆 本地大神榜</h4>
+            <div id="rankList" style="color:#cbd5e1;"></div>
+        </div>
+    </div>
+
+    <audio id="bgMusic" loop></audio>
+
+    <script>
+        // --- 配置参数 ---
+        const playlist = [
+            { name: "若月亮没来", url: "https://music.163.com/song/media/outer/url?id=2147321689.mp3" },
+            { name: "离别开出花", url: "https://music.163.com/song/media/outer/url?id=2077309919.mp3" },
+            { name: "奢香夫人", url: "https://music.163.com/song/media/outer/url?id=5264642.mp3" }
+        ];
+        
+        let gridSize = 3;
+        let piecesData = []; // 存储当前方块对应的原图位置索引
+        let firstIdx = null;
+        let isLock = true;
+        let currentImgUrl = '';
+        let startTime = 0;
+        const audio = document.getElementById('bgMusic');
+
+        // --- 核心逻辑 ---
+
+        // 1. 初始化/换关
+        async function loadNewLevel() {
+            isLock = true; 
+            firstIdx = null;
+            const boardEl = document.getElementById('board');
+            const startBtn = document.getElementById('startBtn');
+            const statusEl = document.getElementById('status');
+
+            boardEl.style.opacity = "0";
+            startBtn.disabled = true;
+            statusEl.innerText = "正在调取高清素材...";
+
+            const seed = Math.floor(Math.random() * 10000);
+            const newUrl = `https://picsum.photos/seed/${seed}/800/800`;
+
+            const img = new Image();
+            img.onload = () => {
+                currentImgUrl = newUrl;
+                // 初始化索引数组 [0, 1, 2, ..., n]
+                piecesData = Array.from({length: gridSize * gridSize}, (_, i) => i);
+                boardEl.style.opacity = "1";
+                startBtn.disabled = false;
+                statusEl.innerText = `${gridSize}x${gridSize} 挑战已就绪`;
+                render();
+                updateRankDisplay();
+            };
+            img.src = newUrl;
+        }
+
+        // 2. 渲染函数
+        function render() {
+            const board = document.getElementById('board');
+            // 动态计算棋盘大小：在手机上取屏幕宽度的90%，在PC上最大600px
+            const screenWidth = window.innerWidth;
+            const containerSize = Math.min(screenWidth * 0.9, 600);
+            const pieceSize = containerSize / gridSize;
+            
+            board.innerHTML = '';
+            board.style.width = `${containerSize}px`;
+            board.style.height = `${containerSize}px`;
+            board.style.gridTemplateColumns = `repeat(${gridSize}, 1fr)`;
+            
+            piecesData.forEach((originalIdx, currentIdx) => {
+                const div = document.createElement('div');
+                div.className = 'piece' + (firstIdx === currentIdx ? ' selected' : '');
+                
+                // 设置背景图片及偏移（展现正确的部分）
+                div.style.backgroundImage = `url(${currentImgUrl})`;
+                div.style.backgroundSize = `${containerSize}px ${containerSize}px`;
+                
+                const r = Math.floor(originalIdx / gridSize);
+                const c = originalIdx % gridSize;
+                div.style.backgroundPosition = `-${c * pieceSize}px -${r * pieceSize}px`;
+                
+                div.onclick = () => handleSwap(currentIdx);
+                board.appendChild(div);
+            });
+        }
+
+        // 3. 交换逻辑 (核心修改：自由交换)
+        function handleSwap(index) {
+            if (isLock) return;
+
+            if (firstIdx === null) {
+                firstIdx = index;
+                render();
+            } else {
+                if (firstIdx === index) {
+                    firstIdx = null;
+                } else {
+                    // 执行交换
+                    const temp = piecesData[firstIdx];
+                    piecesData[firstIdx] = piecesData[index];
+                    piecesData[index] = temp;
+                    firstIdx = null;
+                }
+                render();
+                checkWin();
+            }
+        }
+
+        // 4. 开始游戏流程
+        document.getElementById('startBtn').onclick = function() {
+            if(audio.paused && !audio.src) togglePlay();
+            
+            this.disabled = true;
+            let count = 3;
+            const statusEl = document.getElementById('status');
+            
+            const timer = setInterval(() => {
+                statusEl.innerText = `记忆倒计时：${count}s`;
+                count--;
+                if(count < 0) {
+                    clearInterval(timer);
+                    shufflePieces();
+                }
+            }, 1000);
+        };
+
+        function shufflePieces() {
+            // 打乱数组
+            piecesData.sort(() => Math.random() - 0.5);
+            isLock = false;
+            startTime = Date.now();
+            render();
+            document.getElementById('status').innerText = "挑战开始！请还原图片";
+        }
+
+        // 5. 胜利判定
+        function checkWin() {
+            const isCorrect = piecesData.every((val, idx) => val === idx);
+            if (isCorrect) {
+                isLock = true;
+                const cost = Math.floor((Date.now() - startTime) / 1000);
+                confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
+                
+                const ranks = getRanks();
+                const isBreakRecord = ranks.length < 3 || cost < ranks[ranks.length-1].time;
+
+                setTimeout(() => {
+                    if (isBreakRecord) {
+                        const name = prompt(`🏆 破纪录了！用时 ${cost}秒\n留下你的大神名号：`) || "无名英雄";
+                        saveRank(name, cost);
+                    } else {
+                        alert(`成功还原！用时 ${cost}秒，继续加油！`);
+                    }
+                    document.getElementById('status').innerText = "挑战成功！";
+                    document.getElementById('startBtn').disabled = false;
+                }, 500);
+            }
+        }
+
+        // --- 辅助功能 ---
+
+        function changeDiff(size, btn) {
+            gridSize = size;
+            document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            loadNewLevel();
+        }
+
+        function togglePlay() {
+            const playerUI = document.getElementById('playerUI');
+            if(!audio.src) {
+                audio.src = playlist[0].url;
+                document.getElementById('sName').innerText = playlist[0].name;
+            }
+            if(audio.paused) {
+                audio.play().catch(() => alert("由于浏览器限制，请点击页面后再开启音乐"));
+                playerUI.classList.add('playing');
+            } else {
+                audio.pause();
+                playerUI.classList.remove('playing');
+            }
+        }
+
+        function getRanks() {
+            return JSON.parse(localStorage.getItem(`rank_${gridSize}`) || '[]');
+        }
+
+        function saveRank(user, time) {
+            let ranks = getRanks();
+            ranks.push({ user, time, date: new Date().toLocaleDateString() });
+            ranks.sort((a, b) => a.time - b.time);
+            localStorage.setItem(`rank_${gridSize}`, JSON.stringify(ranks.slice(0, 5)));
+            updateRankDisplay();
+        }
+
+        function updateRankDisplay() {
+            const list = document.getElementById('rankList');
+            const ranks = getRanks();
+            list.innerHTML = ranks.length ? 
+                ranks.map((r, i) => `<div class="rank-item"><span>${i+1}. ${r.user}</span><span>${r.time}s</span></div>`).join('') : 
+                '<div style="text-align:center; padding:10px; opacity:0.5;">暂无纪录</div>';
+        }
+
+        window.onload = loadNewLevel;
+        // 窗口大小改变时重绘
+        window.onresize = render;
+    </script>
+</body>
+</html>
